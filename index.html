@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QR Sınıf – Tahta</title>
+<script src="config.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0f172a; color: #f8fafc; font-family: system-ui, "Segoe UI", Arial, sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr auto; }
+  #top { display: flex; gap: 24px; align-items: center; padding: 12px 28px; background: #111c33; font-size: 20px; }
+  #top .grow { flex: 1; }
+  #count { font-weight: 700; font-size: 26px; }
+  #conn { font-size: 14px; padding: 3px 10px; border-radius: 12px; background: #334155; }
+  #conn.on { background: #166534; }
+  #conn.err { background: #991b1b; }
+  #stage { display: grid; grid-template-columns: 1fr auto; gap: 24px; padding: 24px 40px; overflow: hidden; }
+  #q { overflow: auto; }
+  #text { font-size: clamp(26px, 3.4vw, 54px); font-weight: 600; line-height: 1.25; white-space: pre-wrap; margin-bottom: 18px; }
+  #media { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin-bottom: 18px; }
+  #media img { max-width: 100%; max-height: 36vh; border-radius: 6px; background: #fff; }
+  #media video { max-width: 100%; max-height: 46vh; border-radius: 6px; background: #000; }
+  #media audio { width: min(560px, 90%); }
+  .ch { display: grid; grid-template-columns: 64px 1fr; gap: 16px; align-items: center; margin: 12px 0; padding: 12px 16px; border-radius: 10px; background: #1e293b; font-size: clamp(22px, 2.4vw, 40px); transition: background .3s, opacity .3s; }
+  .ch .L { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; background: #334155; }
+  .ch.ok { background: #14532d; }
+  .ch.ok .L { background: #22c55e; color: #052e16; }
+  .ch.dim { opacity: .55; }
+  .ch .cm img { max-height: 18vh; max-width: 40vw; border-radius: 6px; background: #fff; display: block; margin-top: 6px; }
+  .ch .cm video { max-height: 22vh; max-width: 40vw; display: block; margin-top: 6px; background: #000; }
+  .ch .cm audio { display: block; margin-top: 6px; width: min(420px, 90%); }
+  .gwrap { margin-top: 8px; display: none; grid-template-columns: 1fr 70px; gap: 10px; align-items: center; }
+  .gwrap.show { display: grid; }
+  .gtrack { height: 22px; background: #0f172a; border-radius: 6px; overflow: hidden; }
+  .gfill { height: 100%; background: #64748b; transition: width .4s; }
+  .ch.ok .gfill { background: #22c55e; }
+  .gn { font-size: 22px; text-align: right; }
+  .nm { grid-column: 1 / -1; font-size: 16px; color: #cbd5e1; }
+  #list { width: min(30vw, 420px); overflow: auto; display: none; align-content: start; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  #list.show { display: grid; }
+  .st { padding: 8px 10px; border-radius: 8px; background: #1e293b; color: #94a3b8; font-size: 17px; }
+  .st.done { background: #2563eb; color: #fff; }
+  .st .c { font-size: 12px; opacity: .7; }
+  .center { display: grid; place-items: center; text-align: center; font-size: 26px; color: #94a3b8; height: 100%; }
+  .center b { color: #f8fafc; }
+  .center input { font: inherit; font-size: 44px; letter-spacing: 6px; text-transform: uppercase; text-align: center; width: min(560px, 90vw);
+    padding: 12px; border-radius: 10px; border: 2px solid #475569; background: #0b1222; color: #f8fafc; margin: 18px 0; }
+  .center button { font: inherit; font-size: 26px; padding: 12px 34px; border-radius: 10px; border: 0; background: #2563eb; color: #fff; cursor: pointer; }
+  .center .small { font-size: 17px; color: #94a3b8; max-width: 900px; }
+  .big { font-size: 64px; font-weight: 800; color: #f8fafc; }
+  .warn { color: #fca5a5; }
+  #bar { display: flex; gap: 14px; align-items: center; padding: 8px 24px; background: #111c33; font-size: 14px; color: #94a3b8; flex-wrap: wrap; }
+  #bar .grow { flex: 1; }
+  #bar button { font: inherit; font-size: 14px; padding: 6px 12px; border-radius: 6px; border: 1px solid #475569; background: #1e293b; color: #f8fafc; cursor: pointer; }
+  #stats b { color: #e2e8f0; font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="top"><span id="cls"></span><span id="set"></span><span id="pos"></span><span class="grow"></span><span id="count"></span><span id="conn">bağlanıyor</span></div>
+<div id="stage"><div id="q"></div><div id="list"></div></div>
+<div id="bar"><span id="stats"></span><span class="grow"></span><button id="bCode">Kodu değiştir</button><button id="bFull">Tam ekran (F)</button></div>
+<script>
+"use strict";
+(() => {
+  // ------------------------------------------------------------ settings (config.js, overridable from the address bar)
+  const C = Object.assign({ apiKey: "", folderId: "", pollMs: 1500, apiBase: "https://www.googleapis.com" }, window.QR_TAHTA || {});
+  const qs = new URLSearchParams(location.search);
+  if (qs.get("key")) C.apiKey = qs.get("key");
+  if (qs.get("folder")) C.folderId = qs.get("folder");
+  if (qs.get("poll")) C.pollMs = Math.max(300, +qs.get("poll") || C.pollMs);
+  if (qs.get("api")) C.apiBase = qs.get("api");
+  const API = C.apiBase.replace(/\/+$/, "");
+  const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+  const LET = "ABCD";
+  const $ = (id) => document.getElementById(id);
+  const TYPE = { jpg: "image", jpeg: "image", png: "image", gif: "image", webp: "image", mp3: "audio", m4a: "audio", aac: "audio",
+    ogg: "audio", oga: "audio", wav: "audio", opus: "audio", mp4: "video", m4v: "video", webm: "video" };
+  const mtype = (ref) => TYPE[(ref.split(".").pop() || "").toLowerCase()] || "image";
+
+  let S = null;              // live state (same shape as the desktop projector's /api/live)
+  let MEDIA = {};            // media ref -> Drive file id
+  let builtFor = null;
+  let lastCmd = 0;
+  let primed = false;
+  const stat = { polls: 0, errors: 0, lastRtt: 0, rtts: [], lastSeq: null, lastSentAt: 0, changedAt: 0, delays: [], err: "" };
+
+  function el(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) if (v != null && v !== false) e.setAttribute(k, v === true ? "" : v);
+    for (const k of kids) if (k != null) e.appendChild(k instanceof Node ? k : document.createTextNode(String(k)));
+    return e;
+  }
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const mediaUrl = (id) => `${API}/drive/v3/files/${encodeURIComponent(id)}?alt=media&key=${encodeURIComponent(C.apiKey)}`;
+
+  function mediaNode(ref, target) {
+    const id = MEDIA[ref];
+    if (!id) return el("div", { style: "font-size:16px;color:#fca5a5" }, `(${ref}: Drive'da karşılığı yok — kursu telefonda "Drive'dan kurs ekle" ile aktarın)`);
+    const src = mediaUrl(id);
+    const t = mtype(ref);
+    const n = t === "image" ? el("img", { src, alt: "" }) : t === "audio" ? el("audio", { src, controls: true, preload: "auto" })
+      : el("video", { src, controls: true, preload: "auto", playsinline: true });
+    n.dataset.target = target;
+    n.addEventListener("error", () => { n.replaceWith(el("div", { style: "font-size:16px;color:#fca5a5" }, `(dosya Drive'dan yüklenemedi: ${ref})`)); });
+    return n;
+  }
+
+  // ------------------------------------------------------------ crypto (same scheme as android drive/BoardCrypto.kt)
+  const te = new TextEncoder();
+  const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  async function derive(code) {
+    const base = await crypto.subtle.importKey("raw", te.encode(code), "PBKDF2", false, ["deriveBits"]);
+    const bits = new Uint8Array(await crypto.subtle.deriveBits(
+      { name: "PBKDF2", hash: "SHA-256", salt: te.encode("qrsinif-tahta-v1"), iterations: 100000 }, base, 44 * 8));
+    const key = await crypto.subtle.importKey("raw", bits.slice(0, 32), "AES-GCM", false, ["decrypt"]);
+    const name = "tahta-" + Array.from(bits.slice(32, 44), (b) => b.toString(16).padStart(2, "0")).join("") + ".json";
+    return { key, name };
+  }
+  async function open(key, text) {
+    const o = JSON.parse(text);
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(o.n), additionalData: te.encode("qrsinif-tahta") }, key, b64(o.c));
+    return JSON.parse(new TextDecoder().decode(pt));
+  }
+  const normalise = (s) => (s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const validCode = (c) => c.length === 10 && [...c].every((ch) => ALPHABET.includes(ch));
+  const pretty = (c) => c.slice(0, 5) + "-" + c.slice(5);
+
+  // ------------------------------------------------------------ Drive (read-only, API key)
+  async function drive(url) {
+    const t0 = performance.now();
+    const r = await fetch(url, { cache: "no-store" });
+    const ms = Math.round(performance.now() - t0);
+    if (!r.ok) {
+      let msg = "";
+      try { msg = (await r.json()).error.message; } catch (_) { /* not json */ }
+      throw new Error(`Drive ${r.status}: ${msg || r.statusText}`);
+    }
+    return { r, ms };
+  }
+  async function findFile(name) {
+    const q = `'${C.folderId}' in parents and name = '${name}' and trashed = false`;
+    const { r } = await drive(`${API}/drive/v3/files?q=${encodeURIComponent(q)}&fields=${encodeURIComponent("files(id,name)")}&key=${encodeURIComponent(C.apiKey)}`);
+    const files = (await r.json()).files || [];
+    return files.length ? files[0].id : null;
+  }
+
+  // ------------------------------------------------------------ screens
+  function center(html) { $("q").innerHTML = `<div class="center"><div>${html}</div></div>`; builtFor = "screen"; $("list").classList.remove("show"); }
+
+  function setupScreen() {
+    center(`<b>QR Sınıf – Tahta</b><br><br><span class="warn">Ayarlar eksik.</span><br>
+      <div class="small">config.js dosyasında <b>apiKey</b> ve <b>folderId</b> değerlerini doldurun
+      (telefon → Ayarlar → Google Drive → "Ayarları paylaş") veya adrese <b>?key=…&amp;folder=…</b> ekleyin.</div>`);
+    $("conn").textContent = "ayar yok"; $("conn").className = "err";
+  }
+
+  function codeScreen(msg) {
+    center(`<b>QR Sınıf – Tahta</b><br><div class="small" style="margin-top:12px">Telefondaki tahta kodunu girin
+      (Ayarlar → Google Drive). Kod bu tarayıcıda hatırlanır; adresi yer imine ekleyebilirsiniz.</div>
+      <form id="f"><input id="code" maxlength="11" autocomplete="off" spellcheck="false" placeholder="XXXXX-XXXXX"><br>
+      <button>Bağlan</button></form><div class="small warn">${msg ? esc(msg) : ""}</div>`);
+    $("conn").textContent = "kod bekleniyor"; $("conn").className = "";
+    const inp = $("code");
+    inp.value = localStorage.getItem("qrtahta-code") || "";
+    inp.focus();
+    $("f").onsubmit = (e) => {
+      e.preventDefault();
+      const c = normalise(inp.value);
+      if (!validCode(c)) { codeScreen("Kod 10 karakter olmalı (ör. K7M2Q-X4PNR)."); return; }
+      localStorage.setItem("qrtahta-code", c);
+      history.replaceState(null, "", "#" + c);
+      start(c);
+    };
+  }
+
+  /** Build the question once per poll so audio/video keep playing while answers stream in. */
+  function build(q) {
+    const root = $("q");
+    root.innerHTML = "";
+    root.appendChild(el("div", { id: "text" }, q.text || ""));
+    const media = el("div", { id: "media" });
+    (q.media || []).forEach((ref, i) => media.appendChild(mediaNode(ref, `q${i}`)));
+    root.appendChild(media);
+    q.choices.forEach((c, i) => {
+      const L = LET[i];
+      const cm = (q.choiceMedia || [])[i];
+      const row = el("div", { class: "ch", "data-l": L },
+        el("div", { class: "L" }, L),
+        el("div", {}, c, cm ? el("div", { class: "cm" }, mediaNode(cm, L)) : null,
+          el("div", { class: "gwrap" }, el("div", { class: "gtrack" }, el("div", { class: "gfill", style: "width:0%" })), el("div", { class: "gn" }, "0"),
+            el("div", { class: "nm" }))));
+      root.appendChild(row);
+    });
+    builtFor = q.id;
+  }
+
+  function applyMediaCmd(cmd) {
+    if (!cmd || !cmd.seq || cmd.seq === lastCmd) return;
+    const fresh = primed;               // ignore a command that was already there when the page opened
+    lastCmd = cmd.seq;
+    primed = true;
+    if (!fresh || (cmd.pollId && S.poll && cmd.pollId !== S.poll.id)) return;
+    const n = document.querySelector(`[data-target="${cmd.target}"]`);
+    if (!n || typeof n.play !== "function") return;
+    if (cmd.action === "play") n.play().catch(() => { /* autoplay blocked until first click on the page */ });
+    else if (cmd.action === "pause") n.pause();
+    else if (cmd.action === "stop") { n.pause(); n.currentTime = 0; }
+    else if (cmd.action === "fullscreen" && n.requestFullscreen) n.requestFullscreen();
+  }
+
+  function render() {
+    if (!S) return;
+    const q = S.poll;
+    const students = S.students || [];
+    const resp = S.responses || {};
+    $("cls").textContent = S.active ? S.className || "" : ""; $("set").textContent = S.active ? S.setName || "" : "";
+    $("pos").textContent = S.active && q && S.count ? `Soru ${S.index + 1}/${S.count}` : "";
+    const answered = students.filter((s) => resp[s.key]).length + Object.keys(resp).filter((k) => !students.some((s) => s.key === k)).length;
+    $("count").textContent = S.active && q ? `${answered} / ${students.length}` : "";
+    if (!S.active || !q) {
+      const p = S.ping;
+      const key = p ? `ping-${p.n}` : "idle";
+      if (builtFor !== key) {
+        const d = stat.delays.length ? stat.delays[stat.delays.length - 1] : null;
+        center(p ? `<b>Bağlantı testi</b><div class="big">${p.n} / ${p.of}</div>
+            <div class="small">Telefon bu sayıyı 2 saniyede bir artırıyor. Tahmini gecikme: <b>${d == null ? "–" : (d / 1000).toFixed(1) + " sn"}</b>
+            (telefon ve tahta saatleri farklıysa yanıltıcı olabilir).</div>`
+          : `<b>QR Sınıf – Tahta</b><br><br>Bağlı: <b>${pretty(CODE)}</b><br><br>Telefonda bir sınıf seçip seti başlatın.
+            <div class="small" style="margin-top:12px">Ses/videonun telefondan başlatılabilmesi için bu sayfaya bir kez tıklayın.</div>`);
+        builtFor = key;
+      }
+      return;
+    }
+    if (builtFor !== q.id) build(q);
+    applyMediaCmd(S.mediaCmd);
+    if (!S.mediaCmd) primed = true;
+    const counts = {}; for (const v of Object.values(resp)) counts[v] = (counts[v] || 0) + 1;
+    const total = Math.max(1, Object.values(counts).reduce((a, b) => a + b, 0));
+    const byLetter = {};
+    if (S.showNames) for (const s of students) { const a = resp[s.key]; if (a) (byLetter[a] = byLetter[a] || []).push(s.name); }
+    document.querySelectorAll("#q .ch").forEach((row) => {
+      const L = row.dataset.l;
+      const ok = S.showCorrect && (q.correct || []).includes(L);
+      row.classList.toggle("ok", ok);
+      row.classList.toggle("dim", S.showCorrect && (q.correct || []).length > 0 && !ok);
+      const g = row.querySelector(".gwrap");
+      g.classList.toggle("show", !!S.showGraph);
+      const n = counts[L] || 0;
+      g.querySelector(".gfill").style.width = `${(100 * n) / total}%`;
+      g.querySelector(".gn").textContent = n;
+      g.querySelector(".nm").textContent = S.showNames && byLetter[L] ? byLetter[L].join(", ") : "";
+    });
+    const showList = S.studentList === "always" || (S.studentList === "scan" && S.phase === "scan");
+    $("list").classList.toggle("show", showList);
+    if (showList) {
+      const html = students.map((s) => `<div class="st${resp[s.key] ? " done" : ""}">${esc(s.name)}<div class="c">kart ${s.card}</div></div>`).join("");
+      if ($("list").innerHTML !== html) $("list").innerHTML = html;
+    }
+  }
+
+  const avg = (a) => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : 0);
+  function showStats() {
+    const since = stat.changedAt ? ((Date.now() - stat.changedAt) / 1000).toFixed(0) : "–";
+    const d = stat.delays.length ? stat.delays[stat.delays.length - 1] : null;
+    $("stats").innerHTML = `Drive · her <b>${(C.pollMs / 1000).toFixed(1)} sn</b> okuma · okuma süresi <b>${stat.lastRtt} ms</b> (ort. ${avg(stat.rtts)})` +
+      ` · son değişiklik <b>${since} sn</b> önce · tahmini gecikme <b>${d == null ? "–" : (d / 1000).toFixed(1) + " sn"}</b>` +
+      ` (ort. ${stat.delays.length ? (avg(stat.delays) / 1000).toFixed(1) + " sn" : "–"}) · ${stat.polls} okuma, ${stat.errors} hata` +
+      (stat.err ? ` · <span class="warn">${esc(stat.err)}</span>` : "");
+    const alive = stat.changedAt && Date.now() - stat.changedAt < 25000;   // the phone sends a heartbeat every 10 s during a lesson
+    const c = $("conn");
+    c.textContent = stat.err ? "Drive hatası" : alive ? "telefon bağlı" : "telefon yok";
+    c.className = stat.err ? "err" : alive ? "on" : "";
+  }
+
+  // ------------------------------------------------------------ main loop
+  let CODE = "";
+  let run = 0;
+  async function start(code) {
+    CODE = code;
+    const my = ++run;
+    center(`<b>Bağlanılıyor…</b><br><div class="small">Kod: ${pretty(code)}</div>`);
+    const { key, name } = await derive(code);
+    let fileId = null;
+    while (my === run && !fileId) {
+      try {
+        fileId = await findFile(name);
+        stat.err = "";
+        if (!fileId) center(`<b>Telefon bekleniyor</b><br><div class="small">Kod: ${pretty(code)}<br>Telefon bu kodla henüz bir şey göndermedi.
+          Telefonda bir seti başlatın veya Ayarlar → "Tahta bağlantı testi"ne basın. Kod yanlışsa "Kodu değiştir".</div>`);
+      } catch (e) {
+        stat.errors++; stat.err = e.message;
+        center(`<b>Drive'a ulaşılamadı</b><br><div class="small warn">${esc(e.message)}</div><div class="small">Tekrar deneniyor…</div>`);
+      }
+      showStats();
+      if (!fileId) await new Promise((r) => setTimeout(r, 3000));
+    }
+    while (my === run) {
+      const t0 = Date.now();
+      try {
+        const { r, ms } = await drive(`${API}/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&key=${encodeURIComponent(C.apiKey)}`);
+        const text = await r.text();
+        stat.polls++; stat.lastRtt = ms; stat.rtts.push(ms); if (stat.rtts.length > 40) stat.rtts.shift();
+        stat.err = "";
+        const p = await open(key, text);
+        if (p.seq !== stat.lastSeq || p.sentAt !== stat.lastSentAt) {
+          stat.lastSeq = p.seq; stat.lastSentAt = p.sentAt; stat.changedAt = Date.now();
+          stat.delays.push(Date.now() - p.sentAt); if (stat.delays.length > 40) stat.delays.shift();
+          S = p.state || {}; MEDIA = Object.assign(MEDIA, p.media || {});
+          if (S.poll && builtFor !== S.poll.id) { /* rebuilt in render */ }
+          render();
+        }
+      } catch (e) {
+        stat.errors++;
+        stat.err = e.name === "OperationError" ? "Şifre çözülemedi (kod yanlış mı?)" : e.message;
+        if (/Drive 404/.test(e.message)) { fileId = null; start(code); return; }   // file replaced: find it again
+      }
+      showStats();
+      await new Promise((res) => setTimeout(res, Math.max(50, C.pollMs - (Date.now() - t0))));
+    }
+  }
+
+  $("bFull").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
+  $("bCode").onclick = () => { run++; S = null; codeScreen(""); };
+  window.addEventListener("hashchange", () => {   // a new code in the address bar (or a bookmark) switches over
+    const c = normalise(decodeURIComponent(location.hash.slice(1)));
+    if (validCode(c) && c !== CODE) { localStorage.setItem("qrtahta-code", c); S = null; stat.lastSeq = null; stat.changedAt = 0; start(c); }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT" || e.target.tagName === "VIDEO" || e.target.tagName === "AUDIO") return;
+    if (e.key.toLowerCase() === "f") $("bFull").click();
+  });
+
+  if (!window.crypto || !crypto.subtle) center(`<span class="warn">Bu tarayıcı şifre çözmeyi desteklemiyor (https gerekli).</span>`);
+  else if (!C.apiKey || !C.folderId) setupScreen();
+  else {
+    const fromHash = normalise(decodeURIComponent(location.hash.slice(1)));
+    const saved = localStorage.getItem("qrtahta-code") || "";
+    const c = validCode(fromHash) ? fromHash : saved;
+    if (validCode(c)) { localStorage.setItem("qrtahta-code", c); start(c); } else codeScreen("");
+  }
+})();
+</script>
+</body>
+</html>
